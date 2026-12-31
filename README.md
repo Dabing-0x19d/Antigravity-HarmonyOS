@@ -75,9 +75,18 @@ mkdir -p agy_rt/glibc
 curl -fsSL https://curl.se/ca/cacert.pem -o agy_rt/cacert.pem
 ```
 
-- 将解压得到的二进制（或适配 39-bit VA 后的 `agy.va39`，加载器依次自动识别 `agy.va39` / `agy` / `antigravity`）放入 `agy_rt/`；
+- 将解压得到的官方原始二进制 `antigravity` 直接放入 `agy_rt/`（加载器自动识别 `agy.va39` / `agy` / `antigravity`，**无需手工修补二进制**，`rtld_shim.cpp` 会自动解析 ELF64 可执行节 `SHF_EXECINSTR` 并动态打补丁）；
 - 从 Debian / Ubuntu `arm64` 官方包（`libc6`、`libstdc++6`、`libgcc-s1`）提取 `ld-linux-aarch64.so.1`、`libc.so.6`、`libm.so.6`、`libpthread.so.0`、`libdl.so.2`、`librt.so.1`、`libresolv.so.2` 放入 `agy_rt/glibc/`；
-- 将 `agy_rt/` 目录放至设备端应用沙箱 `<filesDir>/agy_rt/`。`rtld_shim.cpp` 会自动解析 ELF64 可执行节（`SHF_EXECINSTR`）并动态打补丁，无需针对新版本手动修改偏移。
+- 使用 `hdc` 的调试沙箱推送模式直接推入设备（升级未来新版 `agy` 同样只需重新推送这一条命令）：
+
+```bash
+# 首次部署整个运行时目录
+hdc file send -b com.agy.phoneprobe agy_rt/cacert.pem data/storage/el2/base/haps/entry/files/agy_rt/cacert.pem
+hdc file send -b com.agy.phoneprobe agy_rt/glibc data/storage/el2/base/haps/entry/files/agy_rt/glibc
+
+# 部署或一键升级到官方最新 ARM64 agy（已在 v1.6.7 真机实测直跑，冷启动 ~1s）
+hdc file send -b com.agy.phoneprobe antigravity data/storage/el2/base/haps/entry/files/agy_rt/agy.va39
+```
 
 ### 3. 编译与安装
 

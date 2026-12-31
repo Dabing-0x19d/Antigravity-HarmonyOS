@@ -75,9 +75,18 @@ mkdir -p agy_rt/glibc
 curl -fsSL https://curl.se/ca/cacert.pem -o agy_rt/cacert.pem
 ```
 
-- Place the binary (`agy.va39`, `agy`, or `antigravity` — resolved automatically) into `agy_rt/`.
+- Use the unmodified official `antigravity` binary directly (**no manual binary patching needed** — the loader resolves `agy.va39` / `agy` / `antigravity` automatically and `rtld_shim.cpp` dynamically parses ELF64 `SHF_EXECINSTR` section headers at load time).
 - Extract ARM64 `glibc` runtime libraries (`ld-linux-aarch64.so.1`, `libc.so.6`, `libm.so.6`, `libpthread.so.0`, `libdl.so.2`, `librt.so.1`, `libresolv.so.2`) from Debian/Ubuntu `arm64` packages into `agy_rt/glibc/`.
-- Deploy `agy_rt/` into the app sandbox `<filesDir>/agy_rt/`. `rtld_shim.cpp` dynamically parses ELF64 `SHF_EXECINSTR` section headers at load time, so newer `agy` versions work without hardcoded offsets.
+- Push into the debug app sandbox via `hdc file send -b` (upgrading to future `agy` releases only requires re-running the last command):
+
+```bash
+# Initial runtime setup
+hdc file send -b com.agy.phoneprobe agy_rt/cacert.pem data/storage/el2/base/haps/entry/files/agy_rt/cacert.pem
+hdc file send -b com.agy.phoneprobe agy_rt/glibc data/storage/el2/base/haps/entry/files/agy_rt/glibc
+
+# Deploy or upgrade to latest official ARM64 agy (verified on-device with v1.6.7, ~1s cold start)
+hdc file send -b com.agy.phoneprobe antigravity data/storage/el2/base/haps/entry/files/agy_rt/agy.va39
+```
 
 ### 3. Build & Install
 
