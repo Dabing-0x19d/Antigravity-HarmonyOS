@@ -477,6 +477,18 @@ void StopHubInternal(bool fastOnly = false) {
     g_hub_running.store(false);
 }
 
+std::string ResolveAgyBinaryPath(const std::string& rtDir) {
+    const std::string candidates[] = {
+        rtDir + "/agy.va39",
+        rtDir + "/agy",
+        rtDir + "/antigravity"
+    };
+    for (const auto& c : candidates) {
+        if (access(c.c_str(), R_OK) == 0) return c;
+    }
+    return candidates[0];
+}
+
 std::string StartHubInternal(const std::string& filesDir, int port,
                              const std::vector<std::string>& extraDirs) {
     StopHubInternal(false);
@@ -484,7 +496,7 @@ std::string StartHubInternal(const std::string& filesDir, int port,
     std::string rtDir = filesDir + "/agy_rt";
     std::string ldSo = rtDir + "/glibc/ld-linux-aarch64.so.1";
     std::string glibcDir = rtDir + "/glibc";
-    std::string agyBin = rtDir + "/agy.va39";
+    std::string agyBin = ResolveAgyBinaryPath(rtDir);
 
     if (access(ldSo.c_str(), R_OK) != 0) {
         return "ERR: missing " + ldSo;
@@ -1588,7 +1600,7 @@ std::string RunAgyOnceInternal(const std::string& filesDir, const std::vector<st
     std::string rtDir = filesDir + "/agy_rt";
     std::string ldSo = rtDir + "/glibc/ld-linux-aarch64.so.1";
     std::string glibcDir = rtDir + "/glibc";
-    std::string agyBin = rtDir + "/agy.va39";
+    std::string agyBin = ResolveAgyBinaryPath(rtDir);
 
     if (access(ldSo.c_str(), R_OK) != 0) return "ERR: missing " + ldSo;
     if (access(agyBin.c_str(), R_OK) != 0) return "ERR: missing " + agyBin;

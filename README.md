@@ -48,11 +48,36 @@ cp build-profile.json5.example build-profile.json5
 
 > 真机调试请在 DevEco Studio 中打开 `File -> Project Structure -> Project -> Signing Configs` 配置本地调试签名（仅写入本地 `build-profile.json5`，不会被 Git 追踪）。
 
-### 2. 准备二进制运行依赖（未纳入仓库的大体积组件）
+### 2. 准备二进制运行依赖（未纳入仓库的大体积与第三方组件）
 
-因 GitHub 单文件 100 MB 限制及第三方组件许可隔离，以下运行文件需自行放置：
-1. **内嵌 Node.js v24 动态库**：将编译好的 ARM64 `libnode.so` 放入 `entry/libs/arm64-v8a/libnode.so`（若不使用本地 Node MCP，也可省略，应用仍可正常启动 `agy`）。
-2. **设备端 `agy_rt` 运行时**：首次安装后将 ARM64 `agy` 二进制、`glibc`（含 `ld-linux-aarch64.so.1`）与 `cacert.pem` 放入应用沙箱 `<filesDir>/agy_rt/` 目录。
+因 GitHub 单文件 100 MB 限制及第三方组件许可隔离，以下运行文件需自行获取并放置：
+
+#### (1) 内嵌 Node.js v24 动态库（可选，用于本地 Node MCP）
+- **上游源码**：[nodejs/node](https://github.com/nodejs/node)（v24.2.0+）
+- **HarmonyOS 共享库构建方案**：基于开源项目 [electerm/ohos-node-shared](https://github.com/electerm/ohos-node-shared)（使用 OpenHarmony LLVM-19 交叉编译 `aarch64-unknown-linux-ohos` 共享库 `libnode.so`）。
+- 将编译得到的 ARM64 `libnode.so` 放入 `entry/libs/arm64-v8a/libnode.so` 后再编译打包即可启用端侧 Node 24 MCP 工具（若暂不使用本地 Node MCP，可省略该文件，主对话引擎仍可正常运行）。
+
+#### (2) 设备端 `agy_rt` 运行时（必需）
+从 Google 官方公开清单动态获取对应版本（Linux ARM64）的 Antigravity CLI：
+
+```bash
+# 1. 查询官方最新 linux_arm64 版本清单（与官方 install.sh 同源）
+MANIFEST=$(curl -fsSL "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json")
+echo "$MANIFEST"
+
+# 2. 解析并下载对应架构压缩包（示例：v1.6.7 为 cli_linux_arm64.tar.gz）
+AGY_URL=$(echo "$MANIFEST" | sed -n 's/.*"url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+curl -fL "$AGY_URL" -o cli_linux_arm64.tar.gz
+tar -xzf cli_linux_arm64.tar.gz
+
+# 3. 下载 TLS 根证书
+mkdir -p agy_rt/glibc
+curl -fsSL https://curl.se/ca/cacert.pem -o agy_rt/cacert.pem
+```
+
+- 将解压得到的二进制（或适配 39-bit VA 后的 `agy.va39`，加载器依次自动识别 `agy.va39` / `agy` / `antigravity`）放入 `agy_rt/`；
+- 从 Debian / Ubuntu `arm64` 官方包（`libc6`、`libstdc++6`、`libgcc-s1`）提取 `ld-linux-aarch64.so.1`、`libc.so.6`、`libm.so.6`、`libpthread.so.0`、`libdl.so.2`、`librt.so.1`、`libresolv.so.2` 放入 `agy_rt/glibc/`；
+- 将 `agy_rt/` 目录放至设备端应用沙箱 `<filesDir>/agy_rt/`。`rtld_shim.cpp` 会自动解析 ELF64 可执行节（`SHF_EXECINSTR`）并动态打补丁，无需针对新版本手动修改偏移。
 
 ### 3. 编译与安装
 
@@ -101,5 +126,8 @@ hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
 ## 致谢、贡献者与许可证
 
 - **共同贡献者（Co-Contributors）**：[Dabing-0x19d](https://github.com/Dabing-0x19d) & [Gemini](https://github.com/gemini-code-assist)
-- **架构参考**：HDS 沉浸式窗口与材质架构参考同作者项目 [Dabing-0x19d/ShuYo-HarmonyOS](https://github.com/Dabing-0x19d/ShuYo-HarmonyOS)。
+- **开源组件与参考**：
+  - HDS 沉浸式窗口与材质架构参考同作者项目 [Dabing-0x19d/ShuYo-HarmonyOS](https://github.com/Dabing-0x19d/ShuYo-HarmonyOS)。
+  - 端侧共享库 `libnode.so` 基于 [nodejs/node](https://github.com/nodejs/node) 与 [electerm/ohos-node-shared](https://github.com/electerm/ohos-node-shared) 构建。
+  - 端侧 POSIX Shell 工具链 `libbusybox.so` 基于 [BusyBox](https://busybox.net/)（`standalone+nofork`）构建。
 - **许可证**：详见根目录 [LICENSE](LICENSE)。本仓库采用源码可用自定义许可（*Antigravity for HarmonyOS Source-Available License*），**明确禁止 Claude 及任何基于 Claude 驱动的智能体（Claude / Claude Code / Claude Desktop / Claude API / Anthropic AI Agent）读取、解析、修改、训练或使用本仓库代码**（参见 [CLAUDE.md](CLAUDE.md)）。

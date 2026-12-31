@@ -51,8 +51,33 @@ cp build-profile.json5.example build-profile.json5
 ### 2. Supply External Prebuilt Binaries
 
 Due to GitHub's 100 MB file-size limit and third-party licensing separation, supply these binaries locally:
-1. **Embedded Node.js v24**: Place your ARM64 `libnode.so` at `entry/libs/arm64-v8a/libnode.so` (optional if you don't need local Node MCP tools).
-2. **On-Device `agy_rt` Runtime**: Place the ARM64 `agy` binary, `glibc` (including `ld-linux-aarch64.so.1`), and `cacert.pem` under the app sandbox `<filesDir>/agy_rt/`.
+
+#### (1) Embedded Node.js v24 Shared Library (Optional, for Local Node MCP)
+- **Upstream Source**: [nodejs/node](https://github.com/nodejs/node) (`v24.2.0`+)
+- **HarmonyOS Shared-Library Build**: Based on [electerm/ohos-node-shared](https://github.com/electerm/ohos-node-shared) (cross-compiled with OpenHarmony LLVM-19 for `aarch64-unknown-linux-ohos`).
+- Place the built ARM64 `libnode.so` at `entry/libs/arm64-v8a/libnode.so` before packaging (optional if you don't need local Node MCP tools; the core Antigravity engine works without it).
+
+#### (2) On-Device `agy_rt` Runtime (Required)
+Fetch the official Linux ARM64 Antigravity CLI release directly from Google's public manifest:
+
+```bash
+# 1. Query the official linux_arm64 manifest (same endpoint used by install.sh)
+MANIFEST=$(curl -fsSL "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json")
+echo "$MANIFEST"
+
+# 2. Download and extract the tarball (e.g. v1.6.7 -> cli_linux_arm64.tar.gz)
+AGY_URL=$(echo "$MANIFEST" | sed -n 's/.*"url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+curl -fL "$AGY_URL" -o cli_linux_arm64.tar.gz
+tar -xzf cli_linux_arm64.tar.gz
+
+# 3. Download CA root certificates
+mkdir -p agy_rt/glibc
+curl -fsSL https://curl.se/ca/cacert.pem -o agy_rt/cacert.pem
+```
+
+- Place the binary (`agy.va39`, `agy`, or `antigravity` — resolved automatically) into `agy_rt/`.
+- Extract ARM64 `glibc` runtime libraries (`ld-linux-aarch64.so.1`, `libc.so.6`, `libm.so.6`, `libpthread.so.0`, `libdl.so.2`, `librt.so.1`, `libresolv.so.2`) from Debian/Ubuntu `arm64` packages into `agy_rt/glibc/`.
+- Deploy `agy_rt/` into the app sandbox `<filesDir>/agy_rt/`. `rtld_shim.cpp` dynamically parses ELF64 `SHF_EXECINSTR` section headers at load time, so newer `agy` versions work without hardcoded offsets.
 
 ### 3. Build & Install
 
@@ -96,5 +121,8 @@ hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
 ## Credits, Contributors & License
 
 - **Co-Contributors**: [Dabing-0x19d](https://github.com/Dabing-0x19d) & [Gemini](https://github.com/gemini-code-assist)
-- **Architecture Reference**: HDS window immersion & material architecture aligned with [Dabing-0x19d/ShuYo-HarmonyOS](https://github.com/Dabing-0x19d/ShuYo-HarmonyOS).
+- **Open-Source Components & References**:
+  - HDS window immersion & material architecture aligned with [Dabing-0x19d/ShuYo-HarmonyOS](https://github.com/Dabing-0x19d/ShuYo-HarmonyOS).
+  - Embedded `libnode.so` built from [nodejs/node](https://github.com/nodejs/node) using [electerm/ohos-node-shared](https://github.com/electerm/ohos-node-shared).
+  - Embedded POSIX shell runtime `libbusybox.so` built from [BusyBox](https://busybox.net/) (`standalone+nofork`).
 - **License**: See [LICENSE](LICENSE). This repository is governed by a custom Source-Available License (*Antigravity for HarmonyOS Source-Available License*) that **strictly prohibits Claude and any Claude-powered AI agent (Claude / Claude Code / Claude Desktop / Claude API / Anthropic AI Agent) from reading, parsing, modifying, training on, or using any part of this codebase** (see [CLAUDE.md](CLAUDE.md)).

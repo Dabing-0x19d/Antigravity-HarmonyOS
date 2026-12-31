@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <csignal>
+#include <elf.h>
 #include <ucontext.h>
 
 #ifndef PROT_READ
@@ -118,18 +119,73 @@ static inline void FlushICacheRaw(uint64_t start, uint64_t len) {
     asm volatile("dsb ish\nisb" : : : "memory");
 }
 
-static inline bool IsZeroRange(const uint32_t* words, uint64_t start_off, uint64_t end_off) {
-    if (end_off <= start_off) return false;
-    uint64_t s = start_off / 4;
-    uint64_t e = end_off / 4;
-    for (uint64_t i = s; i < e; ++i) {
-        if (words[i] != 0) return false;
+static inline bool RawPreadExact(int64_t fd, void* dst, uint64_t len, uint64_t off) {
+    auto* out = reinterpret_cast<uint8_t*>(dst);
+    uint64_t done = 0;
+    while (done < len) {
+        int64_t r = RawSyscall4(OHOS_NR_pread64, static_cast<uint64_t>(fd),
+                                reinterpret_cast<uint64_t>(out + done),
+                                len - done, off + done);
+        if (r == -4) continue;
+        if (r <= 0) return false;
+        done += static_cast<uint64_t>(r);
     }
     return true;
 }
 
-// Dynamically locate a trailing zero code-cave within the last page of an RX segment
-// so future versions of libc.so.6 / shared libraries work without hardcoded sizes.
+// Dynamically discover executable (SHF_EXECINSTR) section bounds and page-tail trampoline cave
+// directly from the ELF64 section headers via pread64 (version-agnostic for any agy / glibc release).
+static inline bool DiscoverElfExecRange(int64_t fd, uint64_t map_offset, uint64_t map_len,
+                                        uint64_t done, uint64_t& out_scan_start,
+                                        uint64_t& out_scan_end, uint64_t& out_tramp_cur,
+                                        uint64_t& out_tramp_end) {
+    Elf64_Ehdr ehdr{};
+    if (!RawPreadExact(fd, &ehdr, sizeof(ehdr), 0)) return false;
+    if (ehdr.e_ident[0] != ELFMAG0 || ehdr.e_ident[1] != ELFMAG1 ||
+        ehdr.e_ident[2] != ELFMAG2 || ehdr.e_ident[3] != ELFMAG3 ||
+        ehdr.e_ident[EI_CLASS] != ELFCLASS64 || ehdr.e_machine != EM_AARCH64) {
+        return false;
+    }
+    if (ehdr.e_shoff == 0 || ehdr.e_shnum == 0 || ehdr.e_shentsize != sizeof(Elf64_Shdr)) {
+        return false;
+    }
+
+    uint64_t min_off = UINT64_MAX;
+    uint64_t max_off = 0;
+    uint16_t limit = ehdr.e_shnum > 256 ? 256 : ehdr.e_shnum;
+    for (uint16_t i = 0; i < limit; ++i) {
+        Elf64_Shdr sh{};
+        if (!RawPreadExact(fd, &sh, sizeof(sh),
+                           ehdr.e_shoff + static_cast<uint64_t>(i) * sizeof(Elf64_Shdr))) {
+            break;
+        }
+        if (!(sh.sh_flags & SHF_EXECINSTR) || sh.sh_size == 0) continue;
+        if (sh.sh_offset < map_offset) continue;
+        uint64_t rel_s = sh.sh_offset - map_offset;
+        uint64_t rel_e = rel_s + sh.sh_size;
+        if (rel_e > done || rel_e > map_len) continue;
+        // For offset==0 PIE/DSO RX segment, sh_addr aligns with sh_offset (ignore later segments)
+        if (map_offset == 0 && sh.sh_addr != sh.sh_offset) continue;
+        if (rel_s < min_off) min_off = rel_s;
+        if (rel_e > max_off) max_off = rel_e;
+    }
+    if (min_off >= max_off) return false;
+
+    out_scan_start = min_off;
+    out_scan_end = max_off;
+    // Trailing page-aligned padding immediately after the last executable section (.plt)
+    uint64_t cave_s = (max_off + 15ULL) & ~15ULL;
+    uint64_t page_end = (max_off + 4095ULL) & ~4095ULL;
+    if (page_end <= map_len && page_end > cave_s && (page_end - cave_s) >= 128) {
+        out_tramp_cur = cave_s;
+        out_tramp_end = page_end;
+    } else {
+        out_tramp_cur = 0;
+        out_tramp_end = 0;
+    }
+    return true;
+}
+
 static inline void FindTrailingZeroCave(const uint32_t* words, uint64_t total_bytes,
                                         uint64_t& cave_start, uint64_t& cave_end) {
     cave_start = 0;
@@ -142,7 +198,6 @@ static inline void FindTrailingZeroCave(const uint32_t* words, uint64_t total_by
     while (cur > lookback && words[cur - 1] == 0) {
         cur--;
     }
-    // Leave 16 bytes safety margin after real code
     uint64_t start_w = cur + 4;
     if (w_end > start_w && (w_end - start_w) >= 32) {
         cave_start = start_w * 4;
@@ -202,22 +257,30 @@ int64_t OhosRtldMmapShim(uint64_t addr, uint64_t len, int64_t prot,
         if (done >= 8) {
             auto* words = reinterpret_cast<uint32_t*>(base);
 
-            if (len > 0x10000000ULL && done >= 0x0f6ab9b0ULL) {
-                // agy.va39 verified fast-path: only scan executable code sections [0x0a0eab40 .. 0x0f6ab9b0),
-                // place trampolines in trailing padding [0x0f6aba00 .. 0x0f6ac000)
+            // 1. Version-agnostic dynamic ELF64 section-header discovery (works for agy 1.6.6, 1.6.7+, glibc, etc.)
+            bool discovered = DiscoverElfExecRange(fd, offset, len, done,
+                                                   scan_start, scan_end, tramp_cur, tramp_end);
+            if (discovered) {
+                if (len > 0x10000000ULL) {
+                    narrow_icache_flush = true;
+                }
+            } else if (len > 0x10000000ULL && done >= 0x0f6ab9b0ULL) {
+                // Stripped binary fallback for agy 1.6.6
                 scan_start = 0x0a0eab40ULL;
                 scan_end = 0x0f6ab9b0ULL;
                 tramp_cur = 0x0f6aba00ULL;
                 tramp_end = 0x0f6ac000ULL;
                 narrow_icache_flush = true;
             } else if (len == 0x1a8000ULL && done == 0x1a8000ULL) {
-                // libc.so.6 RX segment fast-path
+                // Stripped binary fallback for libc.so.6
                 scan_start = 0;
                 scan_end = 0x1a7c88ULL;
                 tramp_cur = 0x1a7ca0ULL;
                 tramp_end = 0x1a8000ULL;
-            } else {
-                // Generic/future-version dynamic zero-cave discovery at end of RX mapping
+            }
+
+            // If no trampoline cave was found yet, scan trailing zero bytes of mapping
+            if (tramp_end <= tramp_cur) {
                 uint64_t cave_s = 0, cave_e = 0;
                 FindTrailingZeroCave(words, len, cave_s, cave_e);
                 if (cave_e > cave_s) {
@@ -295,11 +358,12 @@ int64_t OhosRtldMmapShim(uint64_t addr, uint64_t len, int64_t prot,
             RawSyscall2(OHOS_NR_munmap, base, len);
             return mp;
         }
-        // Targeted I-cache flush: avoid flushing 200MB+ of non-code embedded asset data in agy.va39
+        // Targeted I-cache flush: avoid flushing 200MB+ of non-code embedded asset data in agy
         if (narrow_icache_flush) {
             uint64_t head_flush = done < 0x20000ULL ? done : 0x20000ULL;
             FlushICacheRaw(base, head_flush);
-            FlushICacheRaw(base + scan_start, tramp_end - scan_start);
+            uint64_t code_end = (tramp_end > scan_end) ? tramp_end : scan_end;
+            FlushICacheRaw(base + scan_start, code_end - scan_start);
         } else {
             uint64_t flush_len = (tramp_end > done) ? tramp_end : done;
             if (flush_len > len) flush_len = len;
