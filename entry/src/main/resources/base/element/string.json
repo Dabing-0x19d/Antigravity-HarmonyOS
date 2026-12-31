@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Antigravity Native HarmonyOS Client"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Antigravity Local Runtime Ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Antigravity"
+    }
+  ]
+}

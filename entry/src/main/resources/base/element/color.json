@@ -1,0 +1,18 @@
+{
+  "color": [
+    { "name": "start_window_background", "value": "#F5F7FA" },
+    { "name": "page_bg", "value": "#F5F7FA" },
+    { "name": "sidebar_bg", "value": "#FFFFFF" },
+    { "name": "card_bg", "value": "#FFFFFF" },
+    { "name": "card_elevated_bg", "value": "#F0F3F8" },
+    { "name": "titlebar_font_primary", "value": "#182431" },
+    { "name": "titlebar_font_secondary", "value": "#66182431" },
+    { "name": "titlebar_icon_primary", "value": "#182431" },
+    { "name": "titlebar_comp_bg_tertiary", "value": "#0D182431" },
+    { "name": "text_primary", "value": "#182431" },
+    { "name": "text_secondary", "value": "#66182431" },
+    { "name": "icon_secondary", "value": "#99182431" },
+    { "name": "divider_color", "value": "#14182431" },
+    { "name": "accent_blue", "value": "#0A59F7" }
+  ]
+}
